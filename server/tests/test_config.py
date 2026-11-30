@@ -174,9 +174,9 @@ class ExampleFileTests(unittest.TestCase):
     def test_the_example_does_not_ship_an_interval_that_exhausts_the_free_plan(self):
         # It did. The example shipped 300 while the default was 600, and the
         # arithmetic beside DEFAULT_CONFIG says why 300 is wrong: three
-        # tickers at one request each, every 300s, is 25,920 requests a month
-        # against brapi's 15,000, so the B3 card goes permanently stale around
-        # the 17th. Copying the example was the documented first step.
+        # tickers at one request each, every 300s, is 25,920 requests a month,
+        # and brapi's free plan turned out to be 1,000 (T3.15). Copying the
+        # example was the documented first step.
         for example in (EXAMPLE_TOML, EXAMPLE_JSON):
             with self.subTest(example=example.name):
                 self.assertGreaterEqual(

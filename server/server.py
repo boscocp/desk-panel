@@ -109,12 +109,10 @@ DEFAULT_CONFIG = {
     # has no null, so a config that wants that omits both keys.
     "latitude": None,
     "longitude": None,
-    # 600, not 300, and the arithmetic is the reason. brapi's free plan allows
-    # one symbol per request and 15k requests a month, so three tickers cost
-    # three requests a refresh: at 300s that is 25,920 a month against a 15,000
-    # budget, and the B3 card would go permanently stale around the 17th. At
-    # 600s it is 12,960 with the PC logged in around the clock. Both with
-    # `b3_hours` off; see config.example.toml for what the gate saves.
+    # 600 suits the tokenless default tickers (no account to count them, assumed). With a
+    # free brapi token the budget is 1,000 requests per 30 days -- measured on
+    # the dashboard 2026-11-30; the FAQ's 15,000 was wrong -- and three tickers
+    # need about 3600s. The arithmetic is in config.example.toml.
     "quotes_interval_s": 600,
     "weather_interval_s": 900,
     # The moon: the slowest thing on the panel. See config.example.toml.
@@ -416,8 +414,8 @@ class TimedCache:
     """One cached value, its age, and the last good copy of it.
 
     Two jobs, and the second is the one that matters on a desk. It keeps the
-    panel off the upstreams between refreshes -- brapi's free tier is 15k
-    requests a month and a 2s poll would burn it in days (T3.3 step 4). And
+    panel off the upstreams between refreshes -- brapi's free key gets 1,000
+    requests per 30 days and a 2s poll would burn it in an hour (T3.3 step 4). And
     when a refresh fails it serves the previous value with `stale` set,
     because a slightly old price beats an empty panel (T3.3 step 5).
 
