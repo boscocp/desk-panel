@@ -109,12 +109,10 @@ DEFAULT_CONFIG = {
     # has no null, so a config that wants that omits both keys.
     "latitude": None,
     "longitude": None,
-    # 600, not 300, and the arithmetic is the reason. brapi's free plan allows
-    # one symbol per request and 15k requests a month, so three tickers cost
-    # three requests a refresh: at 300s that is 25,920 a month against a 15,000
-    # budget, and the B3 card would go permanently stale around the 17th. At
-    # 600s it is 12,960 with the PC logged in around the clock. Both with
-    # `b3_hours` off; see config.example.toml for what the gate saves.
+    # 600 suits the tokenless default tickers, which no quota counts. With a
+    # free brapi token the budget is 1,000 requests per 30 days -- measured on
+    # the dashboard 2026-11-30; the FAQ's 15,000 was wrong -- and three tickers
+    # need about 3600s. The arithmetic is in config.example.toml.
     "quotes_interval_s": 600,
     "weather_interval_s": 900,
     # The moon: the slowest thing on the panel. See config.example.toml.
@@ -513,6 +511,10 @@ class App:
         # the phone reads as "follow the login alone".
         self.display = display or display_module.Fixed()
         self.clock = clock
+        # Every brapi call goes through this, primary key first (T3.15). One
+        # ring for prices and history together, so a key the history thread
+        # found spent is not asked again by the next price refresh.
+        self.brapi_keys = providers_brapi.KeyRing(config.get("brapi_token", ""), clock)
         # One cache per market, not one for the three together. They come from
         # three unrelated upstreams, and sharing a cache meant the first one to
         # fail took the other two down with it: a brapi 401 over a ticker that
@@ -666,7 +668,7 @@ class App:
         producers = {
             "quotes": self._stamped("prices", lambda: providers_brapi.load(
                 config.get("quotes", []),
-                token=config.get("brapi_token", ""),
+                token=self.brapi_keys,
                 per_request=config.get("brapi_symbols_per_request", 1),
             )),
             "fx": lambda: providers_awesomeapi.load(config.get("fx", [])),
@@ -959,7 +961,7 @@ class App:
             # Needs the token, like the prices beside it. Without one this
             # returns nothing and the B3 rows simply have no line.
             return self._stamped("history", lambda: providers_brapi.load_history(
-                config.get("quotes", []), token=config.get("brapi_token", ""), days=days
+                config.get("quotes", []), token=self.brapi_keys, days=days
             ))
         if market == "fx":
             return lambda: providers_awesomeapi.load_history(config.get("fx", []), days)
@@ -1745,7 +1747,8 @@ def main(argv=None):
             mode = None
         if mode is not None:
             warning = config_permission_warning(
-                mode, sys.platform, path=config_path, token=config.get("brapi_token", "")
+                mode, sys.platform, path=config_path,
+                token=providers_brapi.tokens_from(config.get("brapi_token", "")),
             )
             if warning:
                 print(warning, file=sys.stderr)

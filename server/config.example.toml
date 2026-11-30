@@ -36,6 +36,13 @@ port = 8777
 # Your brapi token, or "" for none. It is sent as an Authorization header and
 # is never included in anything the phone receives (ADR 0004). This is the one
 # secret in the file, and the reason `config.toml` is gitignored.
+#
+# Or a list, primary first: `brapi_token = ["main-key", "spare-key"]`. Every
+# brapi call uses the first key; when brapi refuses it -- HTTP 401, 402, 403
+# or 429, which is what a key over its quota, revoked or mistyped answers --
+# the next one takes over, and stays in use for 24 hours before the primary is
+# tried again. A timeout or a 5xx never moves to the spare: it would fail on
+# any key. The log says `brapi: using key 2 of 2`, never the key itself.
 brapi_token = ""
 
 # **Which tickers work without a token.** Exactly these four:
@@ -132,23 +139,30 @@ longitude = -46.6361
 # server, which is already caching, so nothing the phone does can spend an API
 # budget.
 
-# 600, not 300, and the arithmetic is the reason. brapi's free plan allows one
-# symbol per request and about 15,000 requests a month, so the three tickers
-# above cost three requests per refresh. At 300s that is 25,920 a month
-# against a 15,000 budget and the B3 card goes permanently stale around the
-# 17th; at 600s it is 12,960 with the PC logged in around the clock. More
-# tickers, or a shorter interval, and that arithmetic has to be redone: four
-# tickers at 600s is 17,280 around the clock.
+# **brapi's free plan is 1,000 requests per 30 days**, one symbol per request.
+# brapi's own FAQ said 15,000 and this file repeated it; the account dashboard
+# said 1,000 on 2026-11-30, after 1,462 requests in 30 days had cut the paid
+# tickers off. The window is rolling, so a spent key recovers only as old
+# requests age out -- a week or more, not on the 1st.
 #
-# "Around the clock" is `b3_hours = []`. With the default `b3_hours` below,
-# brapi is asked only during B3's session and those numbers shrink to about a
-# quarter -- 300s would fit -- but 600 stays the default because it has to be
-# safe with the gate off, and because FX and crypto share this interval.
+# With no token there is no account to count against -- assumed, not
+# measured: the four free tickers answer, and no dashboard shows their use. With a free token, three tickers at 600s inside
+# the default `b3_hours` are about 3,000 a month -- three times the budget.
+# What fits, in December's 8.75-hour window and about 22 weekdays:
+#
+#     3600s  ~9 refreshes x 3 tickers x 22 days = ~600, ~790 with history
+#            and a login a day. 2700s is ~990: no margin.
+#
+# FX and crypto share this interval, so 3600 makes them hourly too. The
+# other way out is a second key in `brapi_token`, above.
+#
+# Around the clock (`b3_hours = []`) is four times all of the above. 600
+# stays the default because it is right for the tokenless default tickers.
 #
 # History is on top of that: one brapi request per ticker every
 # `history_interval_s` below, so four a day per ticker at the default -- 480 a
-# month for four tickers, and four tickers then fit only if this PC is logged
-# in less than about 84% of the month -- again with the gate off; with it,
+# month for four tickers, half a free key's budget on its own -- with the
+# gate off; with it,
 # brapi's history is refreshed only inside the session and once after the
 # close, about two a weekday per ticker. **While any ticker's history is
 # missing** (a paid ticker without a token, a refresh that failed) the history

@@ -1,6 +1,6 @@
 """When B3 can have a new price, so brapi is not asked when it cannot.
 
-brapi's free plan is 15,000 requests a month, and the quote cache used to
+brapi's free plan is 1,000 requests per 30 days (T3.15), and the cache used to
 spend them around the clock: a price asked for at 03:00 on a Sunday is
 Friday's close, fetched again every `quotes_interval_s` until Monday.
 Outside the window below the server keeps serving the rows it already holds
