@@ -28,15 +28,7 @@ class UpstreamError(Exception):
     One exception type on purpose: every caller treats a timeout, a 500, a
     truncated body and a JSON syntax error the same way — serve the last
     good value and flag it stale (T3.3 step 5). The message is for the log.
-
-    `status` is the HTTP status when the upstream answered with an error, and
-    None for everything else. One caller reads it: brapi's key fallback, which
-    must tell "this key is refused" from "the network is down" (T3.15).
     """
-
-    def __init__(self, message, status=None):
-        super().__init__(message)
-        self.status = status
 
 
 def get_json(url, headers=None, timeout=TIMEOUT_S):
@@ -59,8 +51,7 @@ def get_json(url, headers=None, timeout=TIMEOUT_S):
             detail = exc.read()[:200].decode("utf-8", "replace").strip()
         except Exception:  # noqa: BLE001 - reading the error body is best effort
             pass
-        raise UpstreamError(f"HTTP {exc.code} from {_safe(url)}: {detail}",
-                            status=exc.code) from None
+        raise UpstreamError(f"HTTP {exc.code} from {_safe(url)}: {detail}") from None
     except (urllib.error.URLError, OSError) as exc:
         raise UpstreamError(f"cannot reach {_safe(url)}: {exc}") from None
 

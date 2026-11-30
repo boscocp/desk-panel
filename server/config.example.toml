@@ -36,13 +36,6 @@ port = 8777
 # Your brapi token, or "" for none. It is sent as an Authorization header and
 # is never included in anything the phone receives (ADR 0004). This is the one
 # secret in the file, and the reason `config.toml` is gitignored.
-#
-# Or a list, primary first: `brapi_token = ["main-key", "spare-key"]`. Every
-# brapi call uses the first key; when brapi refuses it -- HTTP 401, 402, 403
-# or 429, which is what a key over its quota, revoked or mistyped answers --
-# the next one takes over. A refused key is left alone for 24 hours, then
-# tried again; with every key refused, nothing is asked until one is due. A timeout or a 5xx never moves to the spare: it would fail on
-# any key. The log says `brapi: using key 2 of 2`, never the key itself.
 brapi_token = ""
 
 # **Which tickers work without a token.** Exactly these four:
@@ -153,8 +146,7 @@ longitude = -46.6361
 #     3600s  ~9 refreshes x 3 tickers x 22 days = ~600, ~790 with history
 #            and a login a day. 2700s is ~990: no margin.
 #
-# FX and crypto share this interval, so 3600 makes them hourly too. The
-# other way out is a second key in `brapi_token`, above.
+# FX and crypto share this interval, so 3600 makes them hourly too.
 #
 # Around the clock (`b3_hours = []`) is four times all of the above. 600
 # stays the default because it is right for the tokenless default tickers.

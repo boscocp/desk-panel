@@ -62,104 +62,6 @@ FREE_TIER_SYMBOLS = ("PETR4", "MGLU3", "VALE3", "ITUB4")
 DEFAULT_SYMBOLS_PER_REQUEST = 1
 
 
-# The statuses that mean "this key is refused", as opposed to "this request
-# failed". A key over its plan's quota, revoked or mistyped answers one of
-# these; a timeout, a 5xx, a 400 QUOTES_PER_REQUEST or a 404 for an unknown
-# ticker would fail the same way on any key, so they never move the ring.
-KEY_REFUSED_STATUSES = frozenset({401, 402, 403, 429})
-
-# How long a refused key is left alone before it is tried again. brapi counts
-# the last 30 days, not the calendar month, so a spent key recovers gradually
-# as old requests age out; once a day is often enough to notice that and
-# rarely enough to cost nothing.
-KEY_RETRY_S = 24 * 60 * 60
-
-
-def tokens_from(value):
-    """`brapi_token` as an ordered tuple of non-empty keys.
-
-    The config key takes one string, as it always has, or a list of them,
-    primary first (T3.15). Anything else -- a number, a nested list -- is
-    dropped rather than sent as a header.
-    """
-    if isinstance(value, str):
-        value = [value]
-    if not isinstance(value, (list, tuple)):
-        return ()
-    return tuple(t.strip() for t in value if isinstance(t, str) and t.strip())
-
-
-class KeyRing:
-    """Several brapi keys, primary first; the next one when a key is refused.
-
-    A refused key is skipped for `retry_s`, then tried again. That one rule is
-    the whole policy: a spent primary is asked once a day, not once per
-    request, so the spare carries the load meanwhile; and when every key is
-    refused, nothing goes out until one is due again -- a refused call that
-    brapi may still count would only push the recovery further away.
-    Thread-safe, because the history refresh runs on its own thread beside
-    the request path.
-
-    The log names a key by its position, never by its value.
-    """
-
-    def __init__(self, tokens, clock, retry_s=KEY_RETRY_S, log=None):
-        import sys
-        import threading
-
-        self.tokens = tokens_from(tokens)
-        self.clock = clock
-        self.retry_s = retry_s
-        self.refused_at = [None] * len(self.tokens)
-        self.last_used = 0
-        self._lock = threading.Lock()
-        self._log = log or (lambda line: print(line, file=sys.stderr))
-
-    def __bool__(self):
-        return bool(self.tokens)
-
-    def _due(self, now):
-        """Positions to try, in order: every key not refused within retry_s."""
-        with self._lock:
-            return [i for i, at in enumerate(self.refused_at)
-                    if at is None or now - at >= self.retry_s]
-
-    def call(self, request):
-        """`request(token)` with the first key not recently refused."""
-        if not self.tokens:
-            return request("")
-        count = len(self.tokens)
-        due = self._due(self.clock())
-        if not due:
-            raise UpstreamError(f"brapi: all {count} keys refused within the last "
-                                f"{self.retry_s // 3600} h; not asking again yet")
-        last = None
-        for index in due:
-            try:
-                result = request(self.tokens[index])
-            except UpstreamError as exc:
-                if exc.status not in KEY_REFUSED_STATUSES:
-                    raise
-                last = exc
-                with self._lock:
-                    self.refused_at[index] = self.clock()
-                self._log(f"brapi: key {index + 1} of {count} refused (HTTP {exc.status})")
-                continue
-            with self._lock:
-                changed, self.last_used = self.last_used != index, index
-            if changed:
-                self._log(f"brapi: using key {index + 1} of {count}")
-            return result
-        raise last
-
-
-def _with_key(token, request):
-    """`request(token)` for a plain key, or through the ring for a KeyRing."""
-    if isinstance(token, KeyRing):
-        return token.call(request)
-    return request(token)
-
-
 def fetch(symbols, token="", get=get_json):
     """Ask brapi for `symbols` in one request. The seam TT.2 patches.
 
@@ -267,8 +169,7 @@ def load_history(symbols, token="", get=get_json, days=30):
     failures = []
     for symbol in symbols:
         try:
-            series = normalise_history(_with_key(
-                token, lambda key: fetch_history(symbol, token=key, get=get, days=days)))
+            series = normalise_history(fetch_history(symbol, token=token, get=get, days=days))
         except UpstreamError as exc:
             failures.append(exc)
             continue
@@ -350,8 +251,7 @@ def load(symbols, token="", get=get_json, per_request=DEFAULT_SYMBOLS_PER_REQUES
     failures = []
     for group in chunks(symbols, per_request):
         try:
-            rows.extend(normalise(_with_key(
-                token, lambda key: fetch(group, token=key, get=get))))
+            rows.extend(normalise(fetch(group, token=token, get=get)))
         except UpstreamError as exc:
             failures.append(exc)
 
@@ -361,7 +261,6 @@ def load(symbols, token="", get=get_json, per_request=DEFAULT_SYMBOLS_PER_REQUES
 
 
 __all__ = ["DEFAULT_SYMBOLS_PER_REQUEST", "FREE_TIER_SYMBOLS", "QUOTE_URL",
-           "KEY_REFUSED_STATUSES", "KEY_RETRY_S", "KeyRing", "tokens_from",
            "HISTORY_URL", "UpstreamError", "chunks", "fetch", "fetch_history", "load",
            "range_for",
            "load_history", "normalise", "normalise_history"]
