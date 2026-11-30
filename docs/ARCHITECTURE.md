@@ -105,7 +105,7 @@ See [ADR 0005](adr/0005-real-screen-sleep.md).
 | Brightness | `WindowManager.LayoutParams.screenBrightness`; `-1f` system, `0f` minimum; window-scoped, no permission | [reference](https://developer.android.com/reference/android/view/WindowManager.LayoutParams) |
 | Cleartext | `network_security_config.xml`, `domain-config` scoped to the PC IP | [Network Security Config](https://developer.android.com/privacy-and-security/security-config) |
 | Weather | Open-Meteo, no key, CORS `*`, 10k req/day | [terms](https://open-meteo.com/en/terms) |
-| Quotes | brapi.dev, 15k req/month free; token required beyond four sample tickers | [pricing](https://brapi.dev/pricing) |
+| Quotes | brapi.dev, 1,000 req per 30 days on a free key (measured 2026-11-30; the FAQ says 15,000); token required beyond four sample tickers, and `brapi_token` may list a spare (T3.15) | [pricing](https://brapi.dev/pricing) |
 | Google Calendar | calendarList, then events.list on each shown calendar; scopes `calendar.events.readonly` + `calendar.calendarlist.readonly` (ADR 0019); 600 req/min per user | [quota](https://developers.google.com/workspace/calendar/api/guides/quota) |
 | Microsoft Graph | calendarView on the default calendar, `Calendars.ReadBasic`; 429 with `Retry-After` when throttled | [throttling](https://learn.microsoft.com/en-us/graph/throttling) |
 

@@ -92,10 +92,13 @@ def tokens_from(value):
 class KeyRing:
     """Several brapi keys, primary first; the next one when a key is refused.
 
-    Sticky: after a switch every call uses the key that answered, so a spent
-    primary is not asked once per request for the rest of the day. After
-    `retry_s` the primary is tried again. Thread-safe, because the history
-    refresh runs on its own thread beside the request path.
+    A refused key is skipped for `retry_s`, then tried again. That one rule is
+    the whole policy: a spent primary is asked once a day, not once per
+    request, so the spare carries the load meanwhile; and when every key is
+    refused, nothing goes out until one is due again -- a refused call that
+    brapi may still count would only push the recovery further away.
+    Thread-safe, because the history refresh runs on its own thread beside
+    the request path.
 
     The log names a key by its position, never by its value.
     """
@@ -107,44 +110,45 @@ class KeyRing:
         self.tokens = tokens_from(tokens)
         self.clock = clock
         self.retry_s = retry_s
-        self.index = 0
-        self.switched_at = None
+        self.refused_at = [None] * len(self.tokens)
+        self.last_used = 0
         self._lock = threading.Lock()
         self._log = log or (lambda line: print(line, file=sys.stderr))
 
     def __bool__(self):
         return bool(self.tokens)
 
-    def _start(self):
+    def _due(self, now):
+        """Positions to try, in order: every key not refused within retry_s."""
         with self._lock:
-            if (self.index and self.switched_at is not None
-                    and self.clock() - self.switched_at >= self.retry_s):
-                self.index = 0
-                self.switched_at = None
-            return self.index
+            return [i for i, at in enumerate(self.refused_at)
+                    if at is None or now - at >= self.retry_s]
 
     def call(self, request):
-        """`request(token)`, moving down the ring while keys are refused."""
+        """`request(token)` with the first key not recently refused."""
         if not self.tokens:
             return request("")
-        start = self._start()
+        count = len(self.tokens)
+        due = self._due(self.clock())
+        if not due:
+            raise UpstreamError(f"brapi: all {count} keys refused within the last "
+                                f"{self.retry_s // 3600} h; not asking again yet")
         last = None
-        for offset in range(len(self.tokens)):
-            index = (start + offset) % len(self.tokens)
+        for index in due:
             try:
                 result = request(self.tokens[index])
             except UpstreamError as exc:
                 if exc.status not in KEY_REFUSED_STATUSES:
                     raise
                 last = exc
-                self._log(f"brapi: key {index + 1} of {len(self.tokens)} "
-                          f"refused (HTTP {exc.status})")
-                continue
-            if index != start:
                 with self._lock:
-                    self.index = index
-                    self.switched_at = self.clock()
-                self._log(f"brapi: using key {index + 1} of {len(self.tokens)}")
+                    self.refused_at[index] = self.clock()
+                self._log(f"brapi: key {index + 1} of {count} refused (HTTP {exc.status})")
+                continue
+            with self._lock:
+                changed, self.last_used = self.last_used != index, index
+            if changed:
+                self._log(f"brapi: using key {index + 1} of {count}")
             return result
         raise last
 

@@ -59,15 +59,47 @@ class KeyRingTests(unittest.TestCase):
             self.assertEqual(seen, ["main", "spare"], status)
 
     def test_the_switch_sticks_until_the_retry(self):
+        # The clock moves between the sticky calls on purpose: a ring that
+        # re-stamped the switch on every success on the spare would never
+        # retry the primary while refreshes kept coming (found by review).
         clock, seen = Clock(), []
         ring = KeyRing(["main", "spare"], clock, retry_s=100, log=lambda line: None)
         get = per_key({"main": 429, "spare": QUOTE}, seen)
         providers_brapi.load(["PETR4"], token=ring, get=get)
+        for _ in range(3):
+            clock.now += 30
+            providers_brapi.load(["PETR4"], token=ring, get=get)
+        self.assertEqual(seen, ["main", "spare", "spare", "spare", "spare"])
+        clock.now += 10  # 100 s after the refusal
         providers_brapi.load(["PETR4"], token=ring, get=get)
-        self.assertEqual(seen, ["main", "spare", "spare"])
+        self.assertEqual(seen[5:], ["main", "spare"])
+
+    def test_a_recovered_primary_answers_when_the_spare_is_refused(self):
+        clock, seen = Clock(), []
+        answers = {"main": 429, "spare": QUOTE}
+        ring = KeyRing(["main", "spare"], clock, retry_s=100, log=lambda line: None)
+        providers_brapi.load(["PETR4"], token=ring, get=per_key(answers, seen))
         clock.now += 100
-        providers_brapi.load(["PETR4"], token=ring, get=get)
-        self.assertEqual(seen[3:], ["main", "spare"])
+        answers.update(main=QUOTE, spare=429)
+        self.assertTrue(providers_brapi.load(["PETR4"], token=ring, get=per_key(answers, seen)))
+        self.assertEqual(seen, ["main", "spare", "main"])
+
+    def test_every_key_refused_asks_nothing_until_one_is_due(self):
+        # Found by review: without this, a ring with both keys spent cost
+        # keys x tickers requests and as many log lines every refresh.
+        clock, seen, lines = Clock(), [], []
+        ring = KeyRing(["main", "spare"], clock, retry_s=100, log=lines.append)
+        get = per_key({"main": 429, "spare": 429}, seen)
+        for _ in range(3):
+            with self.assertRaises(UpstreamError):
+                providers_brapi.load(["PETR4", "SEER3", "TAEE11"], token=ring, get=get)
+            clock.now += 30
+        self.assertEqual(seen, ["main", "spare"])
+        self.assertEqual(len(lines), 2)
+        clock.now += 10
+        with self.assertRaises(UpstreamError):
+            providers_brapi.load(["PETR4"], token=ring, get=get)
+        self.assertEqual(seen[2:], ["main", "spare"])
 
     def test_a_failure_that_is_not_the_key_does_not_switch(self):
         # A timeout, a 5xx or a 400 would fail on any key; spending the spare
@@ -79,9 +111,9 @@ class KeyRingTests(unittest.TestCase):
                 providers_brapi.load(["PETR4"], token=ring,
                                      get=per_key({"main": status or 0, "spare": QUOTE}, seen))
             self.assertEqual(seen, ["main"], status)
-            self.assertEqual(ring.index, 0)
+            self.assertEqual(ring.refused_at, [None, None], status)
 
-    def test_every_key_refused_raises_and_the_market_goes_stale(self):
+    def test_every_key_refused_raises_so_the_market_goes_stale(self):
         seen = []
         ring = KeyRing(["main", "spare"], Clock(), log=lambda line: None)
         with self.assertRaises(UpstreamError):

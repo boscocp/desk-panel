@@ -40,8 +40,8 @@ port = 8777
 # Or a list, primary first: `brapi_token = ["main-key", "spare-key"]`. Every
 # brapi call uses the first key; when brapi refuses it -- HTTP 401, 402, 403
 # or 429, which is what a key over its quota, revoked or mistyped answers --
-# the next one takes over, and stays in use for 24 hours before the primary is
-# tried again. A timeout or a 5xx never moves to the spare: it would fail on
+# the next one takes over. A refused key is left alone for 24 hours, then
+# tried again; with every key refused, nothing is asked until one is due. A timeout or a 5xx never moves to the spare: it would fail on
 # any key. The log says `brapi: using key 2 of 2`, never the key itself.
 brapi_token = ""
 

@@ -414,8 +414,8 @@ class TimedCache:
     """One cached value, its age, and the last good copy of it.
 
     Two jobs, and the second is the one that matters on a desk. It keeps the
-    panel off the upstreams between refreshes -- brapi's free tier is 15k
-    requests a month and a 2s poll would burn it in days (T3.3 step 4). And
+    panel off the upstreams between refreshes -- brapi's free key gets 1,000
+    requests per 30 days and a 2s poll would burn it in an hour (T3.3 step 4). And
     when a refresh fails it serves the previous value with `stale` set,
     because a slightly old price beats an empty panel (T3.3 step 5).
 

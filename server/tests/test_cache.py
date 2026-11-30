@@ -42,8 +42,8 @@ class TimedCacheTests(unittest.TestCase):
     def test_at_the_ttl_boundary_it_refreshes(self):
         # Exactly at the TTL counts as expired: `now - fetched_at < ttl`. The
         # boundary is asserted because an off-by-one here is invisible in
-        # normal running and doubles the request count against a 15k/month
-        # free tier.
+        # normal running and doubles the request count against a free tier
+        # of 1,000 requests per 30 days.
         cache = TimedCache()
         calls = []
 
