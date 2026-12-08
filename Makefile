@@ -1,7 +1,7 @@
 # Entry point for humans, CI and agents alike. Every target exits non-zero on failure.
 DC := docker compose -f docker/compose.yml run --rm build
 
-.PHONY: help wave-start check hooks lint-tasks lint-notes lint-status lint-permissions lint-workflow lint-ci-hygiene lint-selftests lint-links lint-secrets lint-requirements lint-commits test-server test-web test-android connected build apk contract e2e install-phone phone-settings clean
+.PHONY: help wave-start check hooks lint-tasks lint-notes lint-status lint-permissions lint-workflow lint-ci-hygiene lint-selftests lint-links lint-secrets lint-requirements lint-commits test-server test-web test-android connected build apk contract e2e install-phone phone-settings restart-server clean
 
 help:
 	@echo "wave-start    fetch, prove main is current, cut BRANCH=wave/NN-slug"
@@ -14,6 +14,7 @@ help:
 	@echo "connected     Espresso tests on the phone (container + host adb)"
 	@echo "e2e           full end-to-end, needs the phone on adb"
 	@echo "install-phone install APK= (default: release) and restore the MIUI grants"
+	@echo "restart-server after editing the config: check it, restart via the launcher, see it back"
 	@echo "phone-settings fail if the phone has Stay awake (or another known breaker) on"
 	@echo "lint-tasks    every acceptance criterion is a command with an exit code"
 	@echo "lint-notes    every finished wave left a note in docs/harness-notes/"
@@ -226,6 +227,13 @@ install-phone: phone-settings
 	  echo "install-phone: grants not holding yet (try $$try)"; \
 	done; \
 	echo "install-phone: grants did not hold; set them in Settings (docs/INSTALL-PHONE.md step 4)"; exit 1
+
+# The server reads its config once, at startup. Without this an edited
+# brapi_token sits unused until the next login (2026-12-08: seven hours of
+# DEFASADO with a valid token on disk). Through the launcher, never a spawned
+# python, because the launcher is the login signal (invariant 2).
+restart-server:
+	python scripts/after_update.py --restart-only
 
 clean:
 	$(DC) ./gradlew clean

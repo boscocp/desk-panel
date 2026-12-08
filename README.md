@@ -78,6 +78,7 @@ The Android toolchain runs entirely in Docker — no JDK and no Android SDK on t
 make check                                       # every suite that needs no phone
 make apk                                         # the debug APK, in the container
 python server/server.py                          # the PC half, in the foreground
+make restart-server                              # after editing the config: it is read only at startup
 ```
 
 Then install on the phone by browsing to `http://<pc-ip>:8777/app` — no cable, no adb.

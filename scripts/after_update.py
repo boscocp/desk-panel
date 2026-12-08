@@ -4,6 +4,7 @@
     python scripts/after_update.py              # do it
     python scripts/after_update.py --dry-run    # say what it would do, touch nothing
     python scripts/after_update.py --rebuilt    # the APK on the phone is this commit
+    python scripts/after_update.py --restart-only  # after a config edit: check it, restart, see it back
     python scripts/after_update.py --self-test  # check the pure functions, no machine
 
 The problem this exists to solve is not "restart the server". It is that a pull
@@ -32,8 +33,16 @@ Exit codes, the same three `verify_login_scope.py` uses and for the same reason:
   1  something is really wrong -- the panel is not being served the new code
   2  something could not be determined; nothing here claims it is fine
 
+`--restart-only` is the same run minus what a pull adds: no test suite and no
+APK marker, read or written. The server reads its config once, at startup, so
+an edited `brapi_token` sits unused until the next login -- on 2026-12-08 that
+was seven hours of a DEFASADO badge with a valid token on disk. That is what
+`make restart-server` runs. It proves the server came back, not
+that the edited value works: a wrong token still restarts cleanly, and the
+panel's DEFASADO badge is what says so.
+
 Usage:
-  python scripts/after_update.py [--dry-run] [--self-test] [--timeout SECONDS]
+  python scripts/after_update.py [--dry-run] [--restart-only] [--self-test] [--timeout SECONDS]
 """
 
 from __future__ import annotations
@@ -238,6 +247,16 @@ def needs_rebuild(changed_paths):
     return sorted(
         p for p in changed_paths if any(p.startswith(prefix) for prefix in REBUILD_PREFIXES)
     )
+
+
+def writes_marker(code, dry_run, restart_only, head):
+    """Pure: whether this run moves the APK marker.
+
+    Not on a failure, a dry run, or a restart-only run: a config edit says
+    nothing about which commit the phone runs, and advancing the marker there
+    would turn "you still have to reinstall" into silence after a pull.
+    """
+    return code != 1 and not dry_run and not restart_only and bool(head)
 
 
 def overall_exit(steps):
@@ -691,6 +710,13 @@ def main(argv=None):
         action="store_true",
         help="record that the APK was rebuilt and reinstalled at this commit, and exit",
     )
+    parser.add_argument(
+        "--restart-only",
+        action="store_true",
+        dest="restart_only",
+        help="after a config edit: validate the config, restart through the launcher, "
+        "check it came back -- no tests, no APK marker",
+    )
     args = parser.parse_args(argv)
 
     if args.self_test:
@@ -791,7 +817,8 @@ def main(argv=None):
     else:
         steps.append(Step("launcher", UNKNOWN, f"unsupported platform {platform}"))
 
-    steps.extend(step_tests())
+    if not args.restart_only:
+        steps.extend(step_tests())
 
     if config_path:
         steps.append(step_config(python_exe, config_path, server_py))
@@ -844,14 +871,16 @@ def main(argv=None):
             Step("restart", SKIP, f"{blockers[0].name} failed -- fix that, then run this again")
         )
 
-    state = read_state()
-    steps.append(step_rebuild(head, state.get("head")))
+    # Neither read nor moved on a config edit -- see `writes_marker`.
+    if not args.restart_only:
+        state = read_state()
+        steps.append(step_rebuild(head, state.get("head")))
 
     print("\nafter_update:", REPO_ROOT)
     print(format_report(steps))
 
     code = overall_exit(steps)
-    if code != 1 and not args.dry_run and head:
+    if writes_marker(code, args.dry_run, args.restart_only, head):
         # No **failure**, rather than a clean sweep, and the difference is a
         # deadlock the first real run walked into: a machine with no marker
         # reports `apk: unknown`, which makes the run exit 2, which -- when the
@@ -864,7 +893,9 @@ def main(argv=None):
     print(
         {
             0: "\nall clear.",
-            1: "\nsomething is wrong above -- the panel may not be served the new code.",
+            1: "\nsomething is wrong above -- "
+            + ("the server may still be running the old config."
+               if args.restart_only else "the panel may not be served the new code."),
             2: "\nnot everything could be determined; nothing above claims it is fine.",
         }[code]
     )
@@ -941,6 +972,10 @@ def self_test_cases():
         ),
         ("ProgramArguments: a plist without them is None", lambda: parse_program_arguments({}) is None),
         ("kickstart: -k, or a running job is left alone", lambda: "-k" in kickstart_command(501)),
+        ("marker: a clean run after a pull moves it", lambda: writes_marker(0, False, False, "abc1234")),
+        ("marker: --restart-only never moves it", lambda: not writes_marker(0, False, True, "abc1234")),
+        ("marker: a failed run keeps the old one", lambda: not writes_marker(1, False, False, "abc1234")),
+        ("marker: a dry run touches nothing", lambda: not writes_marker(0, True, False, "abc1234")),
         (
             "ExecStart: the three quoted paths come back",
             lambda: parse_exec_start(UNIT_SAMPLE)["config"].endswith("config.toml"),

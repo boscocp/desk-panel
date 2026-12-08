@@ -67,6 +67,19 @@ only decides whether the phone waits until tomorrow. Failures are reported and s
 exit code. A broken **config** does block it — that is the one thing that would stop the server
 coming back up at all.
 
+## After editing the config
+
+```bash
+python scripts/after_update.py --restart-only    # any OS; `make restart-server` where there is make
+```
+
+The server reads its config once, at startup, so an edit is not live until the launcher restarts
+it. On 2026-12-08 a corrected `brapi_token` sat unused for seven hours behind a DEFASADO badge.
+This mode runs the `launcher`, `config`, `port`, `restart`, `payload` and `login scope` steps
+below and skips the two that belong to a pull: the test suite and the APK marker, which it
+neither reads nor moves. It proves the server came back, not that the edited value works — a
+wrong token restarts cleanly, and the badge is what says so.
+
 ## A restart costs the caches, and the panel shows it
 
 Every cache the server holds is in memory, so a restart empties all of them and the panel
