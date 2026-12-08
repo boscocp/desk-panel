@@ -14,7 +14,7 @@ help:
 	@echo "connected     Espresso tests on the phone (container + host adb)"
 	@echo "e2e           full end-to-end, needs the phone on adb"
 	@echo "install-phone install APK= (default: release) and restore the MIUI grants"
-	@echo "restart-server after editing the config: check it, restart via the launcher, prove it answers"
+	@echo "restart-server after editing the config: check it, restart via the launcher, see it back"
 	@echo "phone-settings fail if the phone has Stay awake (or another known breaker) on"
 	@echo "lint-tasks    every acceptance criterion is a command with an exit code"
 	@echo "lint-notes    every finished wave left a note in docs/harness-notes/"
@@ -233,7 +233,7 @@ install-phone: phone-settings
 # DEFASADO with a valid token on disk). Through the launcher, never a spawned
 # python, because the launcher is the login signal (invariant 2).
 restart-server:
-	python3 scripts/after_update.py --restart-only
+	python scripts/after_update.py --restart-only
 
 clean:
 	$(DC) ./gradlew clean
