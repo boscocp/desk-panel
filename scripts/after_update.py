@@ -4,6 +4,7 @@
     python scripts/after_update.py              # do it
     python scripts/after_update.py --dry-run    # say what it would do, touch nothing
     python scripts/after_update.py --rebuilt    # the APK on the phone is this commit
+    python scripts/after_update.py --restart-only  # after a config edit: check, restart, prove
     python scripts/after_update.py --self-test  # check the pure functions, no machine
 
 The problem this exists to solve is not "restart the server". It is that a pull
@@ -32,8 +33,14 @@ Exit codes, the same three `verify_login_scope.py` uses and for the same reason:
   1  something is really wrong -- the panel is not being served the new code
   2  something could not be determined; nothing here claims it is fine
 
+`--restart-only` is the same run minus what a pull adds: no test suite and no
+APK marker, read or written. The server reads its config once, at startup, so
+an edited `brapi_token` sits unused until the next login -- on 2026-12-08 that
+was seven hours of a DEFASADO badge with a valid token on disk. That is what
+`make restart-server` runs.
+
 Usage:
-  python scripts/after_update.py [--dry-run] [--self-test] [--timeout SECONDS]
+  python scripts/after_update.py [--dry-run] [--restart-only] [--self-test] [--timeout SECONDS]
 """
 
 from __future__ import annotations
@@ -691,6 +698,13 @@ def main(argv=None):
         action="store_true",
         help="record that the APK was rebuilt and reinstalled at this commit, and exit",
     )
+    parser.add_argument(
+        "--restart-only",
+        action="store_true",
+        dest="restart_only",
+        help="after a config edit: validate the config, restart through the launcher, "
+        "prove it answers -- no tests, no APK marker",
+    )
     args = parser.parse_args(argv)
 
     if args.self_test:
@@ -791,7 +805,8 @@ def main(argv=None):
     else:
         steps.append(Step("launcher", UNKNOWN, f"unsupported platform {platform}"))
 
-    steps.extend(step_tests())
+    if not args.restart_only:
+        steps.extend(step_tests())
 
     if config_path:
         steps.append(step_config(python_exe, config_path, server_py))
@@ -844,14 +859,18 @@ def main(argv=None):
             Step("restart", SKIP, f"{blockers[0].name} failed -- fix that, then run this again")
         )
 
-    state = read_state()
-    steps.append(step_rebuild(head, state.get("head")))
+    # A config edit says nothing about which commit the phone runs, so the
+    # marker is neither read nor moved: advancing it here would turn "you
+    # still have to reinstall" into silence after a pull.
+    if not args.restart_only:
+        state = read_state()
+        steps.append(step_rebuild(head, state.get("head")))
 
     print("\nafter_update:", REPO_ROOT)
     print(format_report(steps))
 
     code = overall_exit(steps)
-    if code != 1 and not args.dry_run and head:
+    if code != 1 and not args.dry_run and not args.restart_only and head:
         # No **failure**, rather than a clean sweep, and the difference is a
         # deadlock the first real run walked into: a machine with no marker
         # reports `apk: unknown`, which makes the run exit 2, which -- when the
