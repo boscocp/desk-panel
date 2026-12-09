@@ -66,6 +66,31 @@ class TimedCacheTests(unittest.TestCase):
         self.assertEqual(value, "good", "a failed refresh threw away the last good value")
         self.assertTrue(stale)
 
+    def test_a_failure_is_logged_once_with_its_reason_and_so_is_the_recovery(self):
+        # The panel's badge covers every market at once, so the log is the
+        # only place that says which one failed and why. One line per edge,
+        # not per attempt: an outage must not write a line every TTL.
+        cache = TimedCache("fx")
+        cache.get(0, 300, lambda: "good")
+
+        def fail(reason):
+            def produce():
+                raise UpstreamError(reason)
+            return produce
+
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            cache.get(300, 300, fail("cannot reach awesomeapi"))
+            cache.get(600, 300, fail("cannot reach awesomeapi"))
+            cache.get(900, 300, fail("HTTP 429 from awesomeapi"))
+            cache.get(1200, 300, lambda: "good again")
+            cache.get(1500, 300, lambda: "good again")
+        self.assertEqual(stderr.getvalue().splitlines(), [
+            "fx: refresh failed, serving the last good value: cannot reach awesomeapi",
+            "fx: refresh failed, serving the last good value: HTTP 429 from awesomeapi",
+            "fx: recovered",
+        ])
+
     def test_a_failure_on_a_cold_start_is_stale_rather_than_an_exception(self):
         cache = TimedCache()
 
