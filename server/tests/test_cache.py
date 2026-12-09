@@ -66,6 +66,80 @@ class TimedCacheTests(unittest.TestCase):
         self.assertEqual(value, "good", "a failed refresh threw away the last good value")
         self.assertTrue(stale)
 
+    def test_a_failure_is_logged_once_with_its_reason_and_so_is_the_recovery(self):
+        # The panel's badge covers every market at once, so the log is the
+        # only place that says which one failed and why. One line per edge,
+        # not per attempt: an outage must not write a line every TTL.
+        cache = TimedCache("fx")
+        cache.get(0, 300, lambda: "good")
+
+        def fail(reason):
+            def produce():
+                raise UpstreamError(reason)
+            return produce
+
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            cache.get(300, 300, fail("cannot reach awesomeapi"))
+            cache.get(600, 300, fail("cannot reach awesomeapi"))
+            cache.get(900, 300, fail("HTTP 429 from awesomeapi"))
+            cache.get(1200, 300, lambda: "good again")
+            cache.get(1500, 300, lambda: "good again")
+            # The same reason as the last failure, after a recovery: a new
+            # outage, so it is logged again rather than matched against the
+            # reason the recovery should have cleared.
+            cache.get(1800, 300, fail("HTTP 429 from awesomeapi"))
+        self.assertEqual(stderr.getvalue().splitlines(), [
+            "fx: refresh failed, serving the last good value: cannot reach awesomeapi",
+            "fx: refresh failed, serving the last good value: HTTP 429 from awesomeapi",
+            "fx: recovered",
+            "fx: refresh failed, serving the last good value: HTTP 429 from awesomeapi",
+        ])
+
+    def test_a_cold_start_failure_does_not_claim_a_value_it_does_not_have(self):
+        cache = TimedCache("crypto")
+
+        def fail():
+            raise UpstreamError("cannot reach binance")
+
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            cache.get(0, 300, fail)
+        self.assertEqual(stderr.getvalue().splitlines(), [
+            "crypto: refresh failed, nothing to serve yet: cannot reach binance",
+        ])
+
+    def test_a_print_that_raises_leaves_the_cache_stale_and_not_retrying(self):
+        # The log line comes after the state change. Before it, a stderr that
+        # raised (a full disk under --log-file) left the old value served as
+        # fresh and `fetched_at` unmoved, so every poll hit the upstream.
+        class Broken(io.StringIO):
+            def write(self, text):
+                raise OSError(28, "No space left on device")
+
+        cache = TimedCache("fx")
+        cache.get(0, 300, lambda: "good")
+
+        def fail():
+            raise UpstreamError("cannot reach awesomeapi")
+
+        with contextlib.redirect_stderr(Broken()), self.assertRaises(OSError):
+            cache.get(300, 300, fail)
+        self.assertTrue(cache.stale)
+        self.assertTrue(cache.fresh_at(301, 300), "a failed print made the next poll refetch")
+
+    def test_every_cache_in_the_app_is_named_for_the_log(self):
+        # The log's whole value is saying *which* cache failed; a cache left
+        # at the default name would put the panel back to "something is stale".
+        app = App(dict(CONFIG), clock=FakeClock())
+        self.assertEqual({m: c.name for m, c in app.market_caches.items()},
+                         {"quotes": "quotes", "fx": "fx", "crypto": "crypto"})
+        self.assertEqual({m: c.name for m, c in app.history_caches.items()},
+                         {m: f"history {m}" for m in ("quotes", "fx", "crypto")})
+        self.assertEqual(
+            (app.weather_cache.name, app.moon_cache.name, app.agenda_cache.name),
+            ("weather", "moon", "agenda"))
+
     def test_a_failure_on_a_cold_start_is_stale_rather_than_an_exception(self):
         cache = TimedCache()
 
