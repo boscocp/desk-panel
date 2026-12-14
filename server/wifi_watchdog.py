@@ -56,21 +56,36 @@ ADB_TIMEOUT_S = 15
 REPO = pathlib.Path(__file__).resolve().parent.parent
 
 
+# Where each system's package manager puts adb. A launcher does not hand the
+# server the login shell's PATH: a LaunchAgent gets launchd's
+# /usr/bin:/bin:/usr/sbin:/sbin, so Homebrew's adb is not on it. Measured on
+# the desk on 2026-12-14, the first startup after the merge.
+KNOWN_PLACES = {
+    "darwin": ("/opt/homebrew/bin/adb", "/usr/local/bin/adb"),
+    "linux": ("/usr/bin/adb", "/usr/local/bin/adb"),
+}
+
+
 def find_adb(configured="", which=shutil.which, exists=os.path.isfile, platform=None):
     """The adb to use, or None.
 
     The configured path first, then `PATH`, then `tools/platform-tools/` in
     this repo -- where ADR 0003 puts it on a Windows host, extracted from the
-    zip rather than installed.
+    zip rather than installed -- then where Homebrew or the distribution's
+    package puts it (`KNOWN_PLACES`).
     """
     if configured:
         return configured if exists(configured) else None
     found = which("adb")
     if found:
         return found
-    name = "adb.exe" if (platform or sys.platform).startswith("win") else "adb"
-    bundled = REPO / "tools" / "platform-tools" / name
-    return str(bundled) if exists(str(bundled)) else None
+    platform = platform or sys.platform
+    name = "adb.exe" if platform.startswith("win") else "adb"
+    bundled = str(REPO / "tools" / "platform-tools" / name)
+    for place in (bundled, *KNOWN_PLACES.get(platform, ())):
+        if exists(place):
+            return place
+    return None
 
 
 def one_device(devices_output):
@@ -237,7 +252,7 @@ def from_config(config, last_ping, log=None, finder=find_adb, clock=time.monoton
         return None
     adb = finder(config.get("adb", ""))
     if adb is None:
-        where = config.get("adb") or "PATH or tools/platform-tools/"
+        where = config.get("adb") or "PATH, tools/platform-tools/ or the usual places"
         log(f"notice: phone_wifi_watchdog is on but stays off: no adb in {where}")
         return None
     log(f"notice: wifi watchdog on: if the phone reaches no PC for {SILENT_S}s, "

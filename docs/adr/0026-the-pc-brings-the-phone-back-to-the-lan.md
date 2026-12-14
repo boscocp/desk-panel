@@ -44,9 +44,13 @@ debugging allowed.
 - **Exactly one phone, on USB.** None, an unauthorised one, two, or one on adb over the network
   (`ip:port`, `._adb-tls-connect._tcp`) are each said once per episode and left alone. Toggling
   the wrong phone is not a fix, and a disable over wireless adb cuts the connection it runs on.
-- **`adb` comes from `adb` in config, then `PATH`, then `tools/platform-tools/`.** That last
-  one is ADR 0003's place on Windows: the platform-tools zip extracted into the repo, nothing
-  installed. macOS and Linux get it from their package managers.
+- **`adb` comes from `adb` in config, then `PATH`, then `tools/platform-tools/`, then the
+  package managers' places.** `tools/platform-tools/` is ADR 0003's place on Windows: the
+  platform-tools zip extracted into the repo, nothing installed. macOS and Linux get adb from
+  their package managers, and the server looks in `/opt/homebrew/bin` and `/usr/local/bin`
+  (macOS) or `/usr/bin` and `/usr/local/bin` (Linux) itself. A LaunchAgent runs with launchd's
+  `/usr/bin:/bin:/usr/sbin:/sbin`, so the first startup after the merge said "no adb" on a Mac
+  that had it.
 - **On by default** (`phone_wifi_watchdog = true`). Without adb it does nothing, and startup says
   so. With no phone on adb, the first check says so, once.
 

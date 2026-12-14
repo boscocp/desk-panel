@@ -267,7 +267,10 @@ phone_wifi_watchdog = true
 # Where adb is, for the watchdog above.
 #   ""     the default: adb on PATH, then tools/platform-tools/ in this repo,
 #          which is where ADR 0003 puts it on Windows: the platform-tools zip
-#          extracted into tools/ (it holds the platform-tools/ folder). macOS: `brew install android-platform-tools`.
+#          extracted into tools/ (it holds the platform-tools/ folder);
+#          then /opt/homebrew/bin and /usr/local/bin on macOS, /usr/bin and
+#          /usr/local/bin on Linux, because a LaunchAgent's PATH has no
+#          Homebrew in it. macOS: `brew install android-platform-tools`.
 #          Linux (Arch, CachyOS): `pacman -S android-tools`.
 #   a path to adb (adb.exe on Windows). A relative path is read from this
 #          file's folder.
