@@ -423,7 +423,11 @@ class TimedCache:
     sleeping.
     """
 
-    def __init__(self):
+    def __init__(self, name="cache"):
+        # Only for the log lines a failure and a recovery print: the panel's
+        # one badge covers every market, so the log is the only place that
+        # can say which.
+        self.name = name
         self.value = None
         self.fetched_at = None
         self.stale = False
@@ -463,10 +467,7 @@ class TimedCache:
                 return self.value, self.stale
 
             try:
-                self.value = produce()
-                self.fetched_at = now
-                self.stale = False
-                self.last_error = None
+                value = produce()
             except UpstreamError as exc:
                 # Deliberately not re-raised: every caller would turn it into
                 # the same thing, and the last good value is a better answer
@@ -481,9 +482,28 @@ class TimedCache:
                 # exists to prevent, arriving exactly when the upstream can
                 # least afford it. The cost is that recovery waits out a TTL,
                 # which the `stale` flag makes visible.
-                self.last_error = str(exc)
+                reason, previous = str(exc), self.last_error
+                self.last_error = reason
                 self.stale = True
                 self.fetched_at = now
+                # Printed on the edge, not per attempt: once when it goes stale
+                # and again only if the reason changes. Kept silent, a stale
+                # badge that never cleared (2026-12-09, FX and crypto for 20+
+                # minutes on a 17-hour-old process) left nothing to say why.
+                # After the state, never before it: a print that raises must
+                # not leave the cache half-updated.
+                if reason != previous:
+                    held = ("serving the last good value" if self.value is not None
+                            else "nothing to serve yet")
+                    print(f"{self.name}: refresh failed, {held}: {reason}", file=sys.stderr)
+            else:
+                was_stale = self.stale
+                self.value = value
+                self.fetched_at = now
+                self.stale = False
+                self.last_error = None
+                if was_stale:
+                    print(f"{self.name}: recovered", file=sys.stderr)
             return self.value, self.stale
 
 
@@ -518,24 +538,20 @@ class App:
         # blank while both of those upstreams were answering perfectly. A
         # failure should cost its own market and nothing else.
         self.market_caches = {
-            "quotes": TimedCache(),
-            "fx": TimedCache(),
-            "crypto": TimedCache(),
+            market: TimedCache(market) for market in ("quotes", "fx", "crypto")
         }
-        self.weather_cache = TimedCache()
+        self.weather_cache = TimedCache("weather")
         # Its own cache and its own interval. The moon's phase is the slowest
         # thing on this panel -- the lit fraction moves about three points a
         # day -- and the USNO's answer is a table of instants that does not
         # change at all between them. Six hours is four requests a day against
         # an endpoint with no quota published, and a stale answer here is
         # invisible: nobody can see three points of illumination.
-        self.moon_cache = TimedCache()
+        self.moon_cache = TimedCache("moon")
         # Its own clock, and a much slower one: the series is daily closes,
         # which do not move between refreshes of the prices beside them.
         self.history_caches = {
-            "quotes": TimedCache(),
-            "fx": TimedCache(),
-            "crypto": TimedCache(),
+            market: TimedCache(f"history {market}") for market in ("quotes", "fx", "crypto")
         }
         self._history_lock = threading.Lock()
         self._history_refreshing = set()
@@ -570,7 +586,7 @@ class App:
                 f"{provider}/{name}", provider, config, self.tokens, post=oauth_post)
             for provider, name in self.calendar_accounts
         }
-        self.agenda_cache = TimedCache()
+        self.agenda_cache = TimedCache("agenda")
         # The output volume the bar draws (T8.4), read off the request path
         # like the agenda: on Windows a read is a PowerShell compile, seconds
         # long, and /quotes must answer the phone in five.
