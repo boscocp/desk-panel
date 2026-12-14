@@ -176,8 +176,9 @@ the phone's own log, it turns the phone's Wi-Fi off and on, at most once every t
 ([ADR 0026](docs/adr/0026-the-pc-brings-the-phone-back-to-the-lan.md)). Where to get `adb`:
 - **macOS:** `brew install android-platform-tools`.
 - **Arch and CachyOS:** `pacman -S android-tools`.
-- **Windows:** extract the platform-tools zip into `tools/platform-tools/` in this repo, with
-  nothing installed.
+- **Windows:** extract the platform-tools zip into `tools/` in this repo. The zip holds a
+  `platform-tools/` folder, so `adb.exe` lands in `tools/platform-tools/`. Nothing is
+  installed.
 
 `phone_wifi_watchdog = false` turns it off. The server log says what it did in lines starting
 `wifi-watchdog:`.

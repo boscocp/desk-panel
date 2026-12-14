@@ -6,21 +6,28 @@ which no PC answers (T4.13: `192.168.4.x` against a LAN on `192.168.3.x`). The
 phone stays there until its Wi-Fi reconnects, and the panel stays dark --
 correctly, since no PC answers. Turning Wi-Fi off and on fixes it, and since
 Android 10 an app cannot do that for itself: `WifiManager.setWifiEnabled`
-always fails for an app targeting API 29 or newer unless it is a device owner.
-`adb shell svc wifi` can, and the PC the phone is plugged into has adb.
+always fails for an app targeting API 29 or newer, unless it is a device
+owner, a profile owner or a system app. `adb shell svc wifi` can, and the PC
+the phone is plugged into has adb.
 
 Two gates, each closing a way of toggling a phone that is fine:
 
-- **This server has not been pinged for `SILENT_S`.** A healthy panel pings
-  every few seconds, so a healthy desk never runs adb at all. Not enough on
-  its own: with two PCs the phone may be pinging the other one (ADR 0022).
+- **This server has not been pinged for `SILENT_S`.** A panel that pings this
+  server never makes it run adb. Not enough on its own: with two PCs the
+  phone may be pinging the other one (ADR 0022), and that PC's watchdog reads
+  the phone's log once a minute and finds `ping=ok`.
 - **The phone's own log says no PC answered.** Every `ping=` line in the last
   `SILENT_S` is `ping=err`, and there are at least `MIN_ERRORS` of them. The
   app logs one per cycle, so a phone that reaches any PC logs `ping=ok` or
   `ping=idle`, and an app that is not running logs nothing -- neither is a
   Wi-Fi problem, and neither is touched.
 
-After a toggle it waits `COOLDOWN_S` before it may toggle again, so a network
+The toggle runs **on the phone**, detached from the adb session: `svc wifi
+disable` cuts any adb that runs over Wi-Fi, and an `enable` sent from here
+afterwards would never arrive, leaving the phone with Wi-Fi off for good. A
+phone on adb over the network is refused outright, for the same reason.
+
+After an attempt it waits `COOLDOWN_S` before it may try again, so a network
 that is broken for some other reason costs one reconnect per cooldown, not one
 per check. Everything that talks to a process is injected: the tests run with
 no phone and no adb.
@@ -33,7 +40,6 @@ import sys
 import threading
 import time
 
-PACKAGE = "dev.bosco.deskpanel"
 CHECK_EVERY_S = 60
 SILENT_S = 120
 MIN_ERRORS = 3
@@ -41,6 +47,10 @@ COOLDOWN_S = 600
 # Between `svc wifi disable` and `enable`: long enough for the supplicant to
 # drop the association, so the enable is a fresh DHCP rather than a no-op.
 OFF_FOR_S = 3
+# One shell command, run by the phone in the background: the adb call returns
+# at once, and the enable happens even if the adb session is gone by then.
+TOGGLE = (f"nohup sh -c 'svc wifi disable; sleep {OFF_FOR_S}; svc wifi enable' "
+          ">/dev/null 2>&1 &")
 ADB_TIMEOUT_S = 15
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
@@ -67,21 +77,33 @@ def one_device(devices_output):
     """The serial of the single authorised device in `adb devices`, or a reason.
 
     Returns `(serial, None)` or `(None, reason)`. More than one is refused
-    rather than guessed: toggling the wrong phone's Wi-Fi is not a fix.
+    rather than guessed: toggling the wrong phone's Wi-Fi is not a fix. A
+    phone on adb over the network (`ip:port`, or mDNS's `._adb-tls-connect._tcp`)
+    is not usable either: the toggle would cut the connection it runs on.
     """
     ready, other = [], []
     for line in devices_output.splitlines()[1:]:
         parts = line.split()
         if len(parts) < 2:
             continue
-        (ready if parts[1] == "device" else other).append(f"{parts[0]} ({parts[1]})")
+        serial, state = parts[0], parts[1]
+        if state == "device" and _over_the_network(serial):
+            other.append(f"{serial} (over the network, needs USB)")
+        elif state == "device":
+            ready.append(serial)
+        else:
+            other.append(f"{serial} ({state})")
     if len(ready) == 1:
-        return ready[0].split()[0], None
+        return ready[0], None
     if ready:
         return None, f"{len(ready)} phones on adb, not choosing one"
     if other:
         return None, "phone on adb but not usable: " + ", ".join(other)
     return None, "no phone on adb"
+
+
+def _over_the_network(serial):
+    return ":" in serial or "._adb-tls-connect._tcp" in serial
 
 
 def ping_results(logcat_output):
@@ -112,8 +134,11 @@ def phone_is_lost(results, phone_now, silent_s=SILENT_S, min_errors=MIN_ERRORS):
 
 
 def _default_runner(argv, timeout=ADB_TIMEOUT_S):
-    # No console window under a Scheduled Task on Windows, as in actions.py.
-    return subprocess.run(argv, capture_output=True, text=True, timeout=timeout,
+    # UTF-8 and never strict: without `encoding`, Windows decodes with the ANSI
+    # code page in strict mode, and one stray byte in the log would blind the
+    # watchdog. No console window under a Scheduled Task, as in actions.py.
+    return subprocess.run(argv, capture_output=True, encoding="utf-8", errors="replace",
+                          timeout=timeout,
                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
@@ -128,6 +153,8 @@ class Watchdog:
 
     def __init__(self, adb, last_ping, runner=None, clock=time.monotonic,
                  sleep=time.sleep, log=None):
+        # `clock` must be the clock `last_ping` is stamped with: `from_config`
+        # passes the App's.
         self.adb = adb
         self.last_ping = last_ping
         self.runner = runner or _default_runner
@@ -156,6 +183,9 @@ class Watchdog:
         now = self.clock()
         pinged = self.last_ping()
         if now - (pinged if pinged is not None else self.started) < SILENT_S:
+            # A new episode starts from silence: the same reason, hours later,
+            # must be said again.
+            self._said = None
             return "pinged"
         if self.toggled_at is not None and now - self.toggled_at < COOLDOWN_S:
             return "cooldown"
@@ -174,11 +204,11 @@ class Watchdog:
                 return "not-lost"
             self.log(f"wifi-watchdog: the phone has reached no PC for {SILENT_S}s; "
                      f"turning its Wi-Fi off and on ({serial})")
-            self._adb("-s", serial, "shell", "svc", "wifi", "disable")
-            self.sleep(OFF_FOR_S)
-            self._adb("-s", serial, "shell", "svc", "wifi", "enable")
+            # Stamped before the attempt, so one that fails also waits out the
+            # cooldown instead of being retried every minute.
             self.toggled_at = self.clock()
             self._said = None
+            self._adb("-s", serial, "shell", TOGGLE)
             return "toggled"
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
             self._say_once(f"wifi-watchdog: adb failed: {exc}")
@@ -196,8 +226,12 @@ class Watchdog:
         threading.Thread(target=self.run_forever, name="wifi-watchdog", daemon=True).start()
 
 
-def from_config(config, last_ping, log=None, finder=find_adb):
-    """A started-ready Watchdog, or None with the reason said once at startup."""
+def from_config(config, last_ping, log=None, finder=find_adb, clock=time.monotonic):
+    """A Watchdog ready to start, or None. Startup says why it is off, if it is.
+
+    Whether a phone is on adb is not known until the first check, which says
+    it then, once.
+    """
     log = log or (lambda line: print(line, file=sys.stderr))
     if not config.get("phone_wifi_watchdog", True):
         return None
@@ -208,4 +242,4 @@ def from_config(config, last_ping, log=None, finder=find_adb):
         return None
     log(f"notice: wifi watchdog on: if the phone reaches no PC for {SILENT_S}s, "
         f"{adb} turns its Wi-Fi off and on")
-    return Watchdog(adb, last_ping, log=log)
+    return Watchdog(adb, last_ping, log=log, clock=clock)

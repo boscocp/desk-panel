@@ -1718,6 +1718,18 @@ def parse_args(argv=None):
     return parser.parse_args(argv)
 
 
+def start_watchdog(config, app, factory=wifi_watchdog.from_config):
+    """The phone's Wi-Fi watchdog (ADR 0026), on the App's clock, or None.
+
+    Its own function so a test can see that `main` really starts it: the
+    whole feature is this one call, and nothing else would notice it missing.
+    """
+    dog = factory(config, lambda: app.last_ping, clock=app.clock)
+    if dog is not None:
+        dog.start()
+    return dog
+
+
 def main(argv=None):
     raw_argv = sys.argv[1:] if argv is None else list(argv)
 
@@ -1841,7 +1853,9 @@ def main(argv=None):
     # The private listener's settings, checked here like everything above:
     # a half configuration, a short key or a certificate that does not load
     # has to be found by --check-only, not by a panel that goes blank.
-    for name in ("tls_cert", "tls_key"):
+    # `adb` too (ADR 0026): under a launcher the working directory is not the
+    # repo, so a relative path is read against the config's folder.
+    for name in ("tls_cert", "tls_key", "adb"):
         value = config.get(name) or ""
         if value and not os.path.isabs(value):
             config[name] = str(Path(config_path).resolve().parent / value)
@@ -1894,9 +1908,7 @@ def main(argv=None):
     # seconds of a login, and the series should already be on its way.
     app.warm_history()
     app.warm_agenda()
-    watchdog = wifi_watchdog.from_config(config, lambda: app.last_ping)
-    if watchdog is not None:
-        watchdog.start()
+    start_watchdog(config, app)
     server = Server((HOST, port), functools.partial(Handler, app=app))
     tls_server = None
     if private_settings is not None:

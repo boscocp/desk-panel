@@ -38,6 +38,11 @@ too-old interpreter surfaces as a restart loop in journald rather than as a mess
   `DEFAULT_CONFIG` and not to the example is a key no owner ever finds out about, and TT.2 fails
   the build over it. `config.example.json` is the legacy twin, kept in step by the same test for
   as long as `config.json` is read at all (T3.12).
+- **The server reaches the phone in one way only: adb over USB, to turn its Wi-Fi off and on.**
+  [ADR 0026](../docs/adr/0026-the-pc-brings-the-phone-back-to-the-lan.md) is the decision.
+  `wifi_watchdog.py` acts only when this server has had no `/ping` for 120 s *and* the phone's
+  own log shows only `ping=err`. It runs the toggle on the phone, detached, and refuses a phone
+  on adb over the network. Anything else sent to the phone from here is a change to the ADR.
 - **Bind to the LAN, never to the internet.** No port forwarding, no `0.0.0.0` exposure beyond
   the local network, and the firewall rule is scoped to the Private profile.
 - **`POST /action/{id}` is the one route that changes this machine**, and

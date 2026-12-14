@@ -28,20 +28,27 @@ debugging allowed.
   with no launcher of its own. Nothing here acts while nobody is logged in, which is also when
   the panel should be dark.
 - **Two gates, both required:**
-  - this server has not answered `/ping` for 120 s, so a healthy desk never runs adb;
+  - this server has not answered `/ping` for 120 s, so a panel pinging this server never
+    makes it run adb. With two PCs, the one the panel is not using checks the phone's log once
+    a minute and finds `ping=ok`;
   - every `ping=` line in the phone's log for the last 120 s is `ping=err`, and there are at
     least three. With two PCs the phone may be reaching the other one
     ([ADR 0022](0022-the-first-pc-comes-first.md)), and that logs `ping=ok`. An app that is
     not running logs nothing. Neither of those is a Wi-Fi problem.
-- **Off, three seconds, on.** Then a ten-minute cooldown, so a network that is broken for some
-  other reason costs one reconnect per ten minutes, not one per check.
-- **Exactly one phone on adb.** None, an unauthorised one, or two are each said once and left
-  alone. Toggling the wrong phone is not a fix.
+- **Off, three seconds, on, run by the phone.** One `adb shell` call starts
+  `nohup sh -c 'svc wifi disable; sleep 3; svc wifi enable' &` and returns at once. Sent as two
+  calls, a `disable` that cut the adb session would lose the `enable`, and the phone would keep
+  Wi-Fi off, which no app can undo. Then a ten-minute cooldown, stamped before the attempt, so a
+  network that is broken for some other reason, or an attempt that fails, costs one try per ten
+  minutes, not one per check.
+- **Exactly one phone, on USB.** None, an unauthorised one, two, or one on adb over the network
+  (`ip:port`, `._adb-tls-connect._tcp`) are each said once per episode and left alone. Toggling
+  the wrong phone is not a fix, and a disable over wireless adb cuts the connection it runs on.
 - **`adb` comes from `adb` in config, then `PATH`, then `tools/platform-tools/`.** That last
   one is ADR 0003's place on Windows: the platform-tools zip extracted into the repo, nothing
   installed. macOS and Linux get it from their package managers.
-- **On by default** (`phone_wifi_watchdog = true`). Without adb, or with no phone on adb, it
-  does nothing, and startup says so once.
+- **On by default** (`phone_wifi_watchdog = true`). Without adb it does nothing, and startup says
+  so. With no phone on adb, the first check says so, once.
 
 ## Consequences
 
@@ -51,16 +58,18 @@ debugging allowed.
   or a satellite that cannot act as a router, still removes it.
 - It needs the phone on USB to a PC with adb. A phone that only charges from a wall plug gets
   nothing from this.
-- A server that is down for a reason other than the network looks the same from the phone's
-  log: the gate is "no PC answered", not "the subnet is wrong". The cooldown bounds what that
-  costs, and the log line says what it did.
+- A server that is up but unreachable from the phone for another reason looks the same from the
+  phone's log: a firewall that drops the port, or a `Host` it refuses with 421. The gate is "no
+  PC answered", not "the subnet is wrong". The phone gets a reconnect every ten minutes for as
+  long as that lasts. The cooldown bounds the cost, and the log says what it did.
 
 ## Alternatives considered
 
 - **The app toggles Wi-Fi itself.** Refused by Android 10+ for a normal app, as above.
 - **Device owner.** Works, but needs every account off the phone and is hard to undo.
 - **Compare subnets instead of reading the phone's log.** A PC behind a second router (README,
-  "A PC behind another router") is on a different subnet while everything works. And the server
-  cannot list its own interfaces with the standard library alone.
+  "A PC behind another router") is on a different subnet while everything works. And the
+  standard library can name the server's interfaces (`socket.if_nameindex`) but cannot read
+  their addresses and prefixes portably.
 - **A separate script and launcher per OS.** Three more things to install and keep in step,
   for a check the server process can already run while the session is up.
