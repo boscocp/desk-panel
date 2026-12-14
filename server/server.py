@@ -42,6 +42,7 @@ from server import (market_hours, oauth, providers_awesomeapi,  # noqa: E402
 from server import actions as actions_module  # noqa: E402
 from server import private  # noqa: E402
 from server import spectrum as spectrum_module  # noqa: E402
+from server import wifi_watchdog  # noqa: E402
 from server.config_format import ConfigError, format_for_path, merge, parse  # noqa: E402
 from server.upstream import UpstreamError  # noqa: E402
 
@@ -155,6 +156,13 @@ DEFAULT_CONFIG = {
     # what the owner asked for, and a platform the server cannot read answers
     # "unknown", which leaves the panel following the login alone.
     "follow_display": True,
+    # Whether this PC turns the phone's Wi-Fi off and on over adb when the
+    # phone has reached no PC for two minutes (T4.17, ADR 0026) -- the mesh
+    # satellite that comes back from a power cut as a router of its own. On
+    # by default and inert without adb or without the phone on USB.
+    "phone_wifi_watchdog": True,
+    # Where adb is. Empty: PATH, then tools/platform-tools/ in this repo.
+    "adb": "",
     # The spectrum bars over the buttons (T8.5, ADR 0021): what this PC is
     # playing, streamed on /spectrum. Off by default, because turning it on
     # means capturing the system's audio (macOS asks once). macOS, Windows
@@ -530,6 +538,9 @@ class App:
         # passes the platform's reader; everything else gets "unknown", which
         # the phone reads as "follow the login alone".
         self.display = display or display_module.Fixed()
+        # When /ping was last answered, on `clock`. The Wi-Fi watchdog's first
+        # gate: a panel that is pinging is a panel that is not lost.
+        self.last_ping = None
         self.clock = clock
         # One cache per market, not one for the three together. They come from
         # three unrelated upstreams, and sharing a cache meant the first one to
@@ -1327,6 +1338,8 @@ def route(method, path, app=None, request_headers=None, channel="plain"):
         # body stays what it always was.
         if app is None:
             return _json(200, {"ok": True})
+        if hasattr(app, "clock"):
+            app.last_ping = app.clock()
         reader = getattr(app, "display", None) or display_module.Fixed()
         return _json(200, {"ok": True, "display": reader.state()})
 
@@ -1881,6 +1894,9 @@ def main(argv=None):
     # seconds of a login, and the series should already be on its way.
     app.warm_history()
     app.warm_agenda()
+    watchdog = wifi_watchdog.from_config(config, lambda: app.last_ping)
+    if watchdog is not None:
+        watchdog.start()
     server = Server((HOST, port), functools.partial(Handler, app=app))
     tls_server = None
     if private_settings is not None:

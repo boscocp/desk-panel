@@ -28,6 +28,8 @@
   "night_start": "22:00",
   "night_end": "07:00",
   "follow_display": true,
+  "phone_wifi_watchdog": true,
+  "adb": "",
   "spectrum": false,
   "theme": "neon",
   "language": "pt-BR",

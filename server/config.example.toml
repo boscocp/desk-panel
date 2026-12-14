@@ -251,6 +251,26 @@ night_end = "07:00"
 #   false  the panel follows the login alone, as it did before.
 follow_display = true
 
+# Whether this PC brings the phone back when it is lost on the network (ADR
+# 0026). After a power cut a mesh satellite can come back as a router of its
+# own, under the same Wi-Fi name, and the phone stays on a subnet from which
+# no PC answers. Android 10+ apps cannot turn Wi-Fi off and on; adb can.
+#   true   the default. When this server has not been pinged for two minutes
+#          AND the phone's own log shows only failed pings for two minutes,
+#          adb turns the phone's Wi-Fi off and on, at most once every ten
+#          minutes. Needs the phone on this PC's USB with debugging allowed.
+#          Without adb, or with no phone on adb, it does nothing.
+#   false  never touch the phone.
+phone_wifi_watchdog = true
+
+# Where adb is, for the watchdog above.
+#   ""     the default: adb on PATH, then tools/platform-tools/ in this repo,
+#          which is where ADR 0003 puts it on Windows: the platform-tools zip
+#          extracted, nothing installed. macOS: `brew install android-platform-tools`.
+#          Linux (Arch, CachyOS): `pacman -S android-tools`.
+#   a path to adb (adb.exe on Windows).
+adb = ""
+
 # The spectrum bars over the buttons, Winamp-style: what this PC is playing
 # right now, sixteen bars from bass to treble, streamed to the panel twenty
 # times a second (ADR 0021). Only 16 levels leave the PC, never the audio, and
