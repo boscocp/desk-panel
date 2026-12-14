@@ -170,6 +170,19 @@ reached neither the PCs nor the internet. Power the satellite off and on with th
 already up; if it does it again, reset it and pair it again. A UPS on the modem and the mesh
 stops the race from happening at all.
 
+The server repairs the phone's half by itself when the phone is on its USB with debugging
+allowed and `adb` is installed. If no PC has answered the phone for two minutes, according to
+the phone's own log, it turns the phone's Wi-Fi off and on, at most once every ten minutes
+([ADR 0026](docs/adr/0026-the-pc-brings-the-phone-back-to-the-lan.md)). Where to get `adb`:
+- **macOS:** `brew install android-platform-tools`.
+- **Arch and CachyOS:** `pacman -S android-tools`.
+- **Windows:** extract the platform-tools zip into `tools/` in this repo. The zip holds a
+  `platform-tools/` folder, so `adb.exe` lands in `tools/platform-tools/`. Nothing is
+  installed.
+
+`phone_wifi_watchdog = false` turns it off. The server log says what it did in lines starting
+`wifi-watchdog:`.
+
 **Private (randomized) MAC addresses.** A reservation only holds while the MAC stays the same.
 Android keeps one random MAC per saved network, which is stable until you forget and re-add the
 network; Wi-Fi → network → Privacy → *Use device MAC* makes it permanent. On macOS, set
