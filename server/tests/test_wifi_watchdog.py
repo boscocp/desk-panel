@@ -84,6 +84,22 @@ class FindAdbTests(unittest.TestCase):
                             exists=lambda p: seen.append(p) or True, platform="win32")
         self.assertTrue(found.replace("\\", "/").endswith("tools/platform-tools/adb.exe"))
 
+    def test_homebrews_adb_is_found_off_a_launchds_path(self):
+        # A LaunchAgent's PATH has no /opt/homebrew/bin; the first startup
+        # after the merge said "no adb" with adb installed.
+        found = wd.find_adb(which=lambda n: None, platform="darwin",
+                            exists=lambda p: p == "/opt/homebrew/bin/adb")
+        self.assertEqual(found, "/opt/homebrew/bin/adb")
+
+    def test_the_repo_copy_comes_before_the_usual_places(self):
+        found = wd.find_adb(which=lambda n: None, platform="linux", exists=lambda p: True)
+        self.assertTrue(found.endswith("tools/platform-tools/adb"))
+
+    def test_the_distributions_adb_is_found_on_linux(self):
+        found = wd.find_adb(which=lambda n: None, platform="linux",
+                            exists=lambda p: p == "/usr/bin/adb")
+        self.assertEqual(found, "/usr/bin/adb")
+
     def test_none_when_there_is_no_adb_anywhere(self):
         self.assertIsNone(wd.find_adb(which=lambda n: None, exists=lambda p: False))
 
